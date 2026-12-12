@@ -86,7 +86,6 @@ jobs:
             -p "Follow the project skills @.github/skills/aoc-puzzle-solving/SKILL.md and @.github/skills/go-best-practices/SKILL.md. Solve Advent of Code year $AOC_YEAR, day $AOC_DAY, part $AOC_PART. Read @puzzle.md and create only main.go and main_test.go. main.go must read the puzzle input from stdin and print only the answer for the requested part to stdout. main_test.go must test the examples from the statement. Use only the Go standard library. Do not fetch anything from the network or modify any other files." \
             --no-ask-user \
             --no-auto-update \
-            --available-tools=view,create,edit \
             --allow-tool='write(main.go), write(main_test.go)'
 
           test -s main.go && test -s main_test.go || {
