@@ -266,11 +266,11 @@ jobs:
           day="$(printf '%02d' "$AOC_DAY")"
           target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
           copilot \
-            -p "Act as an independent code reviewer. Review the pull request diff @review-context/pr.diff and the puzzle statement @review-context/puzzle.md. Inspect @${target}/main.go and @${target}/main_test.go. Focus only on actionable correctness, edge-case, or test-coverage problems against the requested Advent of Code part; do not report style preferences or speculative concerns. Return only one valid JSON object with exactly these fields: summary (string) and comments (array of objects with path, line, and body). Each comment must target a changed line in the diff, use its new-file line number, and explain one concrete problem and how to fix it. Use paths ${target}/main.go or ${target}/main_test.go. If there are no actionable issues, return an empty comments array and say so in summary. Do not edit any files." \
+            -p "Act as an independent code reviewer. Review the pull request diff @review-context/pr.diff and the puzzle statement @review-context/puzzle.md. Inspect @${target}/main.go and @${target}/main_test.go. Focus only on actionable correctness, edge-case, or test-coverage problems against the requested Advent of Code part; do not report style preferences or speculative concerns. Start your response with exactly one standalone verdict line: VERDICT: APPROVE if there are no actionable issues, otherwise VERDICT: REQUEST_CHANGES. After that line, write a concise Markdown review. For every finding, identify the file and changed line, explain the concrete problem, and give a specific correction. If there are no findings, state that explicitly. Do not edit any files." \
             --silent \
             --no-ask-user \
             --no-auto-update \
-            --available-tools=view > review-context/initial-review.json
+            --available-tools=view > review-context/initial-review.txt
 
       - name: Submit independent review
         id: initial-review
@@ -282,40 +282,28 @@ jobs:
           AOC_PART: ${{ inputs.part }}
         run: |
           set -euo pipefail
-          day="$(printf '%02d' "$AOC_DAY")"
-          target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
-          review_file="review-context/initial-review.json"
-
-          jq -e --arg main "$target/main.go" --arg tests "$target/main_test.go" '
-            type == "object" and
-            (.summary | type == "string" and length > 0) and
-            (.comments | type == "array" and length <= 20) and
-            all(.comments[];
-              (.path == $main or .path == $tests) and
-              (.line | type == "number" and . > 0 and floor == .) and
-              (.body | type == "string" and length > 0)
-            )
-          ' "$review_file" >/dev/null
-
-          comment_count="$(jq '.comments | length' "$review_file")"
-          if (( comment_count == 0 )); then
-            event=APPROVE
-            has_findings=false
-          else
-            event=REQUEST_CHANGES
-            has_findings=true
+          review_file="review-context/initial-review.txt"
+          verdict_count="$(grep -Ec '^VERDICT: (APPROVE|REQUEST_CHANGES)$' "$review_file" || true)"
+          if [[ "$verdict_count" != 1 ]]; then
+            echo "::error::Copilot review must contain exactly one VERDICT line; refusing to submit an ambiguous review."
+            exit 1
+          fi
+          verdict="$(grep -E '^VERDICT: (APPROVE|REQUEST_CHANGES)$' "$review_file" | cut -d' ' -f2)"
+          sed -E '/^VERDICT: (APPROVE|REQUEST_CHANGES)$/d' "$review_file" > review-context/initial-review-body.md
+          if ! grep -q '[^[:space:]]' review-context/initial-review-body.md; then
+            echo "::error::Copilot review body is empty."
+            exit 1
           fi
 
-          jq --arg event "$event" '
-            {
-              event: $event,
-              body: ("Revue automatisée indépendante Copilot\n\n" + .summary),
-              comments: [.comments[] | {path, line, side: "RIGHT", body}]
-            }
-          ' "$review_file" > review-context/initial-review-payload.json
-          gh api --method POST \
-            "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
-            --input review-context/initial-review-payload.json >/dev/null
+          if [[ "$verdict" == APPROVE ]]; then
+            gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+              --approve --body-file review-context/initial-review-body.md
+            has_findings=false
+          else
+            gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+              --request-changes --body-file review-context/initial-review-body.md
+            has_findings=true
+          fi
           echo "has_findings=$has_findings" >> "$GITHUB_OUTPUT"
 
       - name: Fix review findings
@@ -330,7 +318,7 @@ jobs:
           day="$(printf '%02d' "$AOC_DAY")"
           target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
           copilot \
-            -p "Address every actionable finding in @review-context/initial-review.json. Read the puzzle statement @review-context/puzzle.md and project skills @.github/skills/aoc-puzzle-solving/SKILL.md and @.github/skills/go-best-practices/SKILL.md. Correct the solution and tests under $target, changing only main.go and main_test.go in that directory. Preserve correct behavior, add or adjust focused tests for the reported issues, and do not fetch network data or modify other files." \
+            -p "Address every actionable finding in @review-context/initial-review-body.md. Read the puzzle statement @review-context/puzzle.md and project skills @.github/skills/aoc-puzzle-solving/SKILL.md and @.github/skills/go-best-practices/SKILL.md. Correct the solution and tests under $target, changing only main.go and main_test.go in that directory. Preserve correct behavior, add or adjust focused tests for the reported issues, and do not fetch network data or modify other files." \
             --no-ask-user \
             --no-auto-update \
             --allow-tool="write($target/main.go), write($target/main_test.go)"
@@ -381,11 +369,11 @@ jobs:
           day="$(printf '%02d' "$AOC_DAY")"
           target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
           copilot \
-            -p "Act as an independent reviewer in a fresh session. Review the updated pull request diff @review-context/pr-after-fix.diff and puzzle statement @review-context/puzzle.md. Inspect @${target}/main.go and @${target}/main_test.go. Check whether the prior correctness or test-coverage issues have been fixed and look for other actionable defects. Do not report style preferences or speculative concerns. Return only one valid JSON object with exactly these fields: summary (string) and comments (array of objects with path, line, and body). Each comment must target a changed line in the current diff, use its new-file line number, and explain one concrete problem and how to fix it. Use paths ${target}/main.go or ${target}/main_test.go. If there are no actionable issues, return an empty comments array and say so in summary. Do not edit any files." \
+            -p "Act as an independent reviewer in a fresh session. Review the updated pull request diff @review-context/pr-after-fix.diff and puzzle statement @review-context/puzzle.md. Inspect @${target}/main.go and @${target}/main_test.go. Check whether the prior correctness or test-coverage issues have been fixed and look for other actionable defects. Do not report style preferences or speculative concerns. Start your response with exactly one standalone verdict line: VERDICT: APPROVE if there are no actionable issues, otherwise VERDICT: REQUEST_CHANGES. After that line, write a concise Markdown review. For every finding, identify the file and changed line, explain the concrete problem, and give a specific correction. If there are no findings, state that explicitly. Do not edit any files." \
             --silent \
             --no-ask-user \
             --no-auto-update \
-            --available-tools=view > review-context/final-review.json
+            --available-tools=view > review-context/final-review.txt
 
       - name: Submit final review
         if: steps.initial-review.outputs.has_findings == 'true'
@@ -397,40 +385,27 @@ jobs:
           AOC_PART: ${{ inputs.part }}
         run: |
           set -euo pipefail
-          day="$(printf '%02d' "$AOC_DAY")"
-          target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
-          review_file="review-context/final-review.json"
-
-          jq -e --arg main "$target/main.go" --arg tests "$target/main_test.go" '
-            type == "object" and
-            (.summary | type == "string" and length > 0) and
-            (.comments | type == "array" and length <= 20) and
-            all(.comments[];
-              (.path == $main or .path == $tests) and
-              (.line | type == "number" and . > 0 and floor == .) and
-              (.body | type == "string" and length > 0)
-            )
-          ' "$review_file" >/dev/null
-
-          comment_count="$(jq '.comments | length' "$review_file")"
-          if (( comment_count == 0 )); then
-            event=APPROVE
-          else
-            event=REQUEST_CHANGES
+          review_file="review-context/final-review.txt"
+          verdict_count="$(grep -Ec '^VERDICT: (APPROVE|REQUEST_CHANGES)$' "$review_file" || true)"
+          if [[ "$verdict_count" != 1 ]]; then
+            echo "::error::Final review must contain exactly one VERDICT line; refusing to submit an ambiguous review."
+            exit 1
+          fi
+          verdict="$(grep -E '^VERDICT: (APPROVE|REQUEST_CHANGES)$' "$review_file" | cut -d' ' -f2)"
+          sed -E '/^VERDICT: (APPROVE|REQUEST_CHANGES)$/d' "$review_file" > review-context/final-review-body.md
+          if ! grep -q '[^[:space:]]' review-context/final-review-body.md; then
+            echo "::error::Final review body is empty."
+            exit 1
           fi
 
-          jq --arg event "$event" '
-            {
-              event: $event,
-              body: ("Revue automatisée indépendante Copilot après corrections\n\n" + .summary),
-              comments: [.comments[] | {path, line, side: "RIGHT", body}]
-            }
-          ' "$review_file" > review-context/final-review-payload.json
-          gh api --method POST \
-            "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
-            --input review-context/final-review-payload.json >/dev/null
-
-          if (( comment_count > 0 )); then
+          if [[ "$verdict" == APPROVE ]]; then
+            gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+              --approve --body-file review-context/final-review-body.md
+          else
+            gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+              --request-changes --body-file review-context/final-review-body.md
+          fi
+          if [[ "$verdict" == REQUEST_CHANGES ]]; then
             echo "::error::The reviewer still found actionable issues after the automatic fix."
             exit 1
           fi
