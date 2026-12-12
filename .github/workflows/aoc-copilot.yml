@@ -32,6 +32,25 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Validate required secrets
+        env:
+          AOC_SESSION: ${{ secrets.AOC_SESSION }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          PR_REVIEW_TOKEN: ${{ secrets.PR_REVIEW_TOKEN }}
+        run: |
+          if [[ -z "$AOC_SESSION" ]]; then
+            echo "::error::Configure the AOC_SESSION repository secret."
+            exit 1
+          fi
+          if [[ -z "$COPILOT_GITHUB_TOKEN" ]]; then
+            echo "::error::Configure the COPILOT_GITHUB_TOKEN repository secret."
+            exit 1
+          fi
+          if [[ -z "$PR_REVIEW_TOKEN" ]]; then
+            echo "::error::Configure the PR_REVIEW_TOKEN repository secret."
+            exit 1
+          fi
+
       - name: Check out repository
         uses: actions/checkout@v7
         with:
@@ -113,12 +132,16 @@ jobs:
           path: |
             ${{ runner.temp }}/aoc-work/main.go
             ${{ runner.temp }}/aoc-work/main_test.go
+            ${{ runner.temp }}/aoc-work/puzzle.md
           if-no-files-found: error
 
   create-pull-request:
     needs: solve
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      pull_number: ${{ steps.publish.outputs.pull_number }}
+      branch: ${{ steps.publish.outputs.branch }}
     permissions:
       contents: write
       pull-requests: write
@@ -136,6 +159,7 @@ jobs:
           path: ${{ runner.temp }}/aoc-solution
 
       - name: Commit solution and open pull request
+        id: publish
         env:
           AOC_YEAR: ${{ inputs.year }}
           AOC_DAY: ${{ inputs.day }}
@@ -170,7 +194,243 @@ jobs:
             --title "$title" \
             --body "$body")"
           {
+            echo "pull_number=${pr_url##*/}"
+            echo "branch=$branch"
+          } >> "$GITHUB_OUTPUT"
+          {
             echo "## Pull request"
             echo
             echo "Solution PR: $pr_url"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  review-and-fix:
+    needs: create-pull-request
+    if: needs.create-pull-request.outputs.pull_number != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Check out pull request branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.create-pull-request.outputs.branch }}
+          persist-credentials: true
+
+      - name: Download puzzle context
+        uses: actions/download-artifact@v4
+        with:
+          name: aoc-${{ inputs.year }}-day-${{ inputs.day }}-part-${{ inputs.part }}
+          path: ${{ runner.temp }}/aoc-review-context
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+          cache: false
+
+      - name: Install Copilot CLI
+        run: |
+          curl -fsSL https://gh.io/copilot-install | PREFIX="$RUNNER_TEMP/copilot" bash
+          echo "$RUNNER_TEMP/copilot/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare review context
+        env:
+          GH_TOKEN: ${{ secrets.PR_REVIEW_TOKEN }}
+          PR_NUMBER: ${{ needs.create-pull-request.outputs.pull_number }}
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+        run: |
+          set -euo pipefail
+          day="$(printf '%02d' "$AOC_DAY")"
+          reviewer_login="$(gh api user --jq .login)"
+          pr_author="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json author --jq '.author.login')"
+          if [[ "$reviewer_login" == "$pr_author" ]]; then
+            echo "::error::PR_REVIEW_TOKEN must belong to an account other than the pull request author."
+            exit 1
+          fi
+
+          mkdir -p review-context
+          cp "$RUNNER_TEMP/aoc-review-context/puzzle.md" review-context/puzzle.md
+          gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > review-context/pr.diff
+
+      - name: Independent review
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+        run: |
+          set -euo pipefail
+          day="$(printf '%02d' "$AOC_DAY")"
+          target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
+          copilot \
+            -p "Act as an independent code reviewer. Review the pull request diff @review-context/pr.diff and the puzzle statement @review-context/puzzle.md. Inspect @${target}/main.go and @${target}/main_test.go. Focus only on actionable correctness, edge-case, or test-coverage problems against the requested Advent of Code part; do not report style preferences or speculative concerns. Return only one valid JSON object with exactly these fields: summary (string) and comments (array of objects with path, line, and body). Each comment must target a changed line in the diff, use its new-file line number, and explain one concrete problem and how to fix it. Use paths ${target}/main.go or ${target}/main_test.go. If there are no actionable issues, return an empty comments array and say so in summary. Do not edit any files." \
+            --silent \
+            --no-ask-user \
+            --no-auto-update \
+            --available-tools=view > review-context/initial-review.json
+
+      - name: Submit independent review
+        id: initial-review
+        env:
+          GH_TOKEN: ${{ secrets.PR_REVIEW_TOKEN }}
+          PR_NUMBER: ${{ needs.create-pull-request.outputs.pull_number }}
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+        run: |
+          set -euo pipefail
+          day="$(printf '%02d' "$AOC_DAY")"
+          target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
+          review_file="review-context/initial-review.json"
+
+          jq -e --arg main "$target/main.go" --arg tests "$target/main_test.go" '
+            type == "object" and
+            (.summary | type == "string" and length > 0) and
+            (.comments | type == "array" and length <= 20) and
+            all(.comments[];
+              (.path == $main or .path == $tests) and
+              (.line | type == "number" and . > 0 and floor == .) and
+              (.body | type == "string" and length > 0)
+            )
+          ' "$review_file" >/dev/null
+
+          comment_count="$(jq '.comments | length' "$review_file")"
+          if (( comment_count == 0 )); then
+            event=APPROVE
+            has_findings=false
+          else
+            event=REQUEST_CHANGES
+            has_findings=true
+          fi
+
+          jq --arg event "$event" '
+            {
+              event: $event,
+              body: ("Revue automatisée indépendante Copilot\n\n" + .summary),
+              comments: [.comments[] | {path, line, side: "RIGHT", body}]
+            }
+          ' "$review_file" > review-context/initial-review-payload.json
+          gh api --method POST \
+            "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
+            --input review-context/initial-review-payload.json >/dev/null
+          echo "has_findings=$has_findings" >> "$GITHUB_OUTPUT"
+
+      - name: Fix review findings
+        if: steps.initial-review.outputs.has_findings == 'true'
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+        run: |
+          set -euo pipefail
+          day="$(printf '%02d' "$AOC_DAY")"
+          target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
+          copilot \
+            -p "Address every actionable finding in @review-context/initial-review.json. Read the puzzle statement @review-context/puzzle.md and project skills @.github/skills/aoc-puzzle-solving/SKILL.md and @.github/skills/go-best-practices/SKILL.md. Correct the solution and tests under $target, changing only main.go and main_test.go in that directory. Preserve correct behavior, add or adjust focused tests for the reported issues, and do not fetch network data or modify other files." \
+            --no-ask-user \
+            --no-auto-update \
+            --allow-tool="write($target/main.go), write($target/main_test.go)"
+
+          gofmt -w "$target/main.go" "$target/main_test.go"
+          (
+            cd "$target"
+            GO111MODULE=off go test
+          )
+
+      - name: Push corrections to the pull request
+        if: steps.initial-review.outputs.has_findings == 'true'
+        env:
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+          PR_BRANCH: ${{ needs.create-pull-request.outputs.branch }}
+        run: |
+          set -euo pipefail
+          day="$(printf '%02d' "$AOC_DAY")"
+          target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$target/main.go" "$target/main_test.go"
+          if git diff --cached --quiet; then
+            echo "::error::The fix agent did not change either file despite review findings."
+            exit 1
+          fi
+          git commit -m "Fix automated review findings"
+          git push origin "$PR_BRANCH"
+
+      - name: Refresh pull request diff
+        if: steps.initial-review.outputs.has_findings == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PR_REVIEW_TOKEN }}
+          PR_NUMBER: ${{ needs.create-pull-request.outputs.pull_number }}
+        run: gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > review-context/pr-after-fix.diff
+
+      - name: Review corrections independently
+        if: steps.initial-review.outputs.has_findings == 'true'
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+        run: |
+          set -euo pipefail
+          day="$(printf '%02d' "$AOC_DAY")"
+          target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
+          copilot \
+            -p "Act as an independent reviewer in a fresh session. Review the updated pull request diff @review-context/pr-after-fix.diff and puzzle statement @review-context/puzzle.md. Inspect @${target}/main.go and @${target}/main_test.go. Check whether the prior correctness or test-coverage issues have been fixed and look for other actionable defects. Do not report style preferences or speculative concerns. Return only one valid JSON object with exactly these fields: summary (string) and comments (array of objects with path, line, and body). Each comment must target a changed line in the current diff, use its new-file line number, and explain one concrete problem and how to fix it. Use paths ${target}/main.go or ${target}/main_test.go. If there are no actionable issues, return an empty comments array and say so in summary. Do not edit any files." \
+            --silent \
+            --no-ask-user \
+            --no-auto-update \
+            --available-tools=view > review-context/final-review.json
+
+      - name: Submit final review
+        if: steps.initial-review.outputs.has_findings == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PR_REVIEW_TOKEN }}
+          PR_NUMBER: ${{ needs.create-pull-request.outputs.pull_number }}
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+        run: |
+          set -euo pipefail
+          day="$(printf '%02d' "$AOC_DAY")"
+          target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
+          review_file="review-context/final-review.json"
+
+          jq -e --arg main "$target/main.go" --arg tests "$target/main_test.go" '
+            type == "object" and
+            (.summary | type == "string" and length > 0) and
+            (.comments | type == "array" and length <= 20) and
+            all(.comments[];
+              (.path == $main or .path == $tests) and
+              (.line | type == "number" and . > 0 and floor == .) and
+              (.body | type == "string" and length > 0)
+            )
+          ' "$review_file" >/dev/null
+
+          comment_count="$(jq '.comments | length' "$review_file")"
+          if (( comment_count == 0 )); then
+            event=APPROVE
+          else
+            event=REQUEST_CHANGES
+          fi
+
+          jq --arg event "$event" '
+            {
+              event: $event,
+              body: ("Revue automatisée indépendante Copilot après corrections\n\n" + .summary),
+              comments: [.comments[] | {path, line, side: "RIGHT", body}]
+            }
+          ' "$review_file" > review-context/final-review-payload.json
+          gh api --method POST \
+            "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
+            --input review-context/final-review-payload.json >/dev/null
+
+          if (( comment_count > 0 )); then
+            echo "::error::The reviewer still found actionable issues after the automatic fix."
+            exit 1
+          fi
