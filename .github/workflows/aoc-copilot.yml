@@ -1,4 +1,4 @@
-name: Advent of Code with Copilot
+name: "🚀 Advent of Code with Copilot"
 
 on:
   workflow_dispatch:
@@ -29,6 +29,8 @@ jobs:
   solve:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -55,6 +57,12 @@ jobs:
           INPUT_PATH: ${{ runner.temp }}/aoc-private/input.txt
         run: '"$RUNNER_TEMP/aoc-workflow-helper" prepare'
 
+      - name: Prepare Copilot skills
+        run: |
+          mkdir -p "$RUNNER_TEMP/aoc-work/.github/skills"
+          cp -R "$GITHUB_WORKSPACE/.github/skills/aoc-puzzle-solving" "$RUNNER_TEMP/aoc-work/.github/skills/"
+          cp -R "$GITHUB_WORKSPACE/.github/skills/go-best-practices" "$RUNNER_TEMP/aoc-work/.github/skills/"
+
       - name: Install Copilot CLI
         run: |
           curl -fsSL https://gh.io/copilot-install | PREFIX="$RUNNER_TEMP/copilot" bash
@@ -75,15 +83,16 @@ jobs:
           fi
 
           copilot \
-            -p "Solve Advent of Code year $AOC_YEAR, day $AOC_DAY, part $AOC_PART. Read @puzzle.md and create only main.go. The program must read the puzzle input from stdin and print only the answer for the requested part to stdout. Use only the Go standard library. Do not fetch anything from the network and do not modify any other files." \
+            -p "Use the /aoc-puzzle-solving and /go-best-practices skills. Solve Advent of Code year $AOC_YEAR, day $AOC_DAY, part $AOC_PART. Read @puzzle.md and create only main.go and main_test.go. main.go must read the puzzle input from stdin and print only the answer for the requested part to stdout. main_test.go must test the examples from the statement. Use only the Go standard library. Do not fetch anything from the network or modify any other files." \
             --model claude-sonnet-4.5 \
             --no-ask-user \
             --no-auto-update \
+            --trust-folder \
             --available-tools=read,write \
-            --allow-tool='write(main.go)'
+            --allow-tool='write(main.go), write(main_test.go)'
 
-          test -s main.go || {
-            echo "::error::Copilot did not create main.go."
+          test -s main.go && test -s main_test.go || {
+            echo "::error::Copilot did not create both Go source and test files."
             exit 1
           }
 
@@ -94,6 +103,8 @@ jobs:
           AOC_DAY: ${{ inputs.day }}
           AOC_PART: ${{ inputs.part }}
         run: |
+          gofmt -w main.go main_test.go
+          GO111MODULE=off go test
           go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt
           "$RUNNER_TEMP/aoc-workflow-helper" summarize answer.txt
 
@@ -102,5 +113,67 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aoc-${{ inputs.year }}-day-${{ inputs.day }}-part-${{ inputs.part }}
-          path: ${{ runner.temp }}/aoc-work/main.go
+          path: |
+            ${{ runner.temp }}/aoc-work/main.go
+            ${{ runner.temp }}/aoc-work/main_test.go
           if-no-files-found: error
+
+  create-pull-request:
+    needs: solve
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: true
+
+      - name: Download generated solution
+        uses: actions/download-artifact@v4
+        with:
+          name: aoc-${{ inputs.year }}-day-${{ inputs.day }}-part-${{ inputs.part }}
+          path: ${{ runner.temp }}/aoc-solution
+
+      - name: Commit solution and open pull request
+        env:
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+          AOC_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          day="$(printf '%02d' "$AOC_DAY")"
+          target="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
+          mkdir -p "$target"
+          cp "$RUNNER_TEMP/aoc-solution/main.go" "$target/main.go"
+          cp "$RUNNER_TEMP/aoc-solution/main_test.go" "$target/main_test.go"
+
+          branch="aoc/$AOC_YEAR-day-$day-part-$AOC_PART-run-$GITHUB_RUN_ID-attempt-$GITHUB_RUN_ATTEMPT"
+          git switch --create "$branch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$target/main.go" "$target/main_test.go"
+          if git diff --cached --quiet; then
+            echo "La solution est déjà présente sans modification à proposer." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          git commit -m "Add AoC $AOC_YEAR day $day part $AOC_PART solution"
+          git push --set-upstream origin "$branch"
+          title="AoC $AOC_YEAR - day $day - part $AOC_PART solution"
+          body="Adds the generated Go solution and example tests for Advent of Code $AOC_YEAR, day $AOC_DAY, part $AOC_PART. The solver was formatted, tested, and run against the private puzzle input. The answer is available in the [workflow run summary](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+          pr_url="$(gh pr create \
+            --base "$AOC_DEFAULT_BRANCH" \
+            --head "$branch" \
+            --title "$title" \
+            --body "$body")"
+          {
+            echo "## Pull request"
+            echo
+            echo "Solution PR: $pr_url"
+          } >> "$GITHUB_STEP_SUMMARY"
