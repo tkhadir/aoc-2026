@@ -87,7 +87,7 @@ jobs:
             --no-ask-user \
             --no-auto-update \
             --available-tools=view,create,edit \
-            --allow-all-tools
+            --allow-tool='write(main.go), write(main_test.go)'
 
           test -s main.go && test -s main_test.go || {
             echo "::error::Copilot did not create both Go source and test files."
