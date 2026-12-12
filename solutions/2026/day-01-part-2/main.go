@@ -66,7 +66,7 @@ func solve(input string) (string, error) {
 		id := leastCommon[i].id
 		if (id > 0 && (product > maxInt64/id || product < minInt64/id)) ||
 			(id < 0 && ((product > 0 && id < minInt64/product) ||
-				(product < 0 && product < maxInt64/id))) {
+				(product < 0 && (product < maxInt64/id || id < maxInt64/product)))) {
 			return "", fmt.Errorf("multiplication overflow")
 		}
 		product *= id
