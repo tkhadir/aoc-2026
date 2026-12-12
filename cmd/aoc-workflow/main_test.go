@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestExtractPuzzleSelectsRequestedPart(t *testing.T) {
+func TestExtractPuzzleIncludesEarlierParts(t *testing.T) {
 	page := []byte(
 		`<article class="day-desc"><h2>Part one</h2><p>First</p></article>` +
 			`<article class="day-desc"><h2>Part two</h2><p>Use <code>stdin</code>.</p>` +
@@ -21,14 +21,34 @@ func TestExtractPuzzleSelectsRequestedPart(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("article count = %d, want 2", count)
 	}
-	if !strings.Contains(puzzle, "Part two") || strings.Contains(puzzle, "Part one") {
-		t.Fatalf("wrong article extracted: %q", puzzle)
+	partOneIndex := strings.Index(puzzle, "Part one")
+	partTwoIndex := strings.Index(puzzle, "Part two")
+	if partOneIndex < 0 || partTwoIndex < 0 || partOneIndex >= partTwoIndex {
+		t.Fatalf("expected both parts in order, got %q", puzzle)
 	}
 	if !strings.Contains(puzzle, "`stdin`") {
 		t.Fatalf("inline code formatting was lost: %q", puzzle)
 	}
 	if !strings.Contains(puzzle, "  .#\n.#") {
 		t.Fatalf("preformatted spacing was lost: %q", puzzle)
+	}
+}
+
+func TestExtractPuzzlePartOneExcludesLaterParts(t *testing.T) {
+	page := []byte(
+		`<article class="day-desc"><h2>Part one</h2><p>First</p></article>` +
+			`<article class="day-desc"><h2>Part two</h2><p>Second</p></article>`,
+	)
+
+	puzzle, count, err := extractPuzzle(page, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("article count = %d, want 2", count)
+	}
+	if !strings.Contains(puzzle, "Part one") || strings.Contains(puzzle, "Part two") {
+		t.Fatalf("part one context included the wrong articles: %q", puzzle)
 	}
 }
 

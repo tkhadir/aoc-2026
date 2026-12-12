@@ -192,7 +192,9 @@ func extractPuzzle(page []byte, part int) (string, int, error) {
 		return "", len(articles), fmt.Errorf("requested puzzle part is unavailable")
 	}
 	var statement strings.Builder
-	renderHTML(articles[part-1], &statement, false)
+	for _, article := range articles[:part] {
+		renderHTML(article, &statement, false)
+	}
 	puzzle := strings.TrimSpace(statement.String())
 	if puzzle == "" {
 		return "", len(articles), fmt.Errorf("puzzle statement is empty")
