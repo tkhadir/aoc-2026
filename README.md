@@ -38,11 +38,12 @@ n’accorde au jeton `GITHUB_TOKEN` `contents: read` pendant la résolution. Un
 job de publication reçoit les droits nécessaires pour créer la branche et la
 PR. Un job de revue utilise une nouvelle session Copilot, publie des commentaires
 de review, puis lance une session de correction limitée aux deux fichiers Go.
-Après une passe de correction, une nouvelle revue approuve la PR si aucun
-problème actionnable ne subsiste; sinon, elle laisse les demandes de changement
-sur la PR et le workflow échoue pour signaler le problème. Dans les paramètres
-Actions du dépôt, autoriser les workflows à créer des pull requests et à pousser
-sur la branche créée.
+Si les tests Go initiaux échouent, Copilot tente aussi une correction ciblée
+avant la publication. Après une passe de correction de revue, une nouvelle
+revue approuve la PR si aucun problème actionnable ne subsiste; sinon, elle
+laisse les demandes de changement sur la PR et le workflow échoue pour signaler
+le problème. Dans les paramètres Actions du dépôt, autoriser les workflows à
+créer des pull requests et à pousser sur la branche créée.
 
 L’outil Go peut être vérifié localement avec:
 

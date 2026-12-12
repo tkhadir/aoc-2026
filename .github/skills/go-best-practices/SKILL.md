@@ -9,4 +9,5 @@ description: Produces idiomatic, reliable Go code and tests. Use whenever writin
 - Choose integer types deliberately and guard arithmetic that could overflow under the puzzle constraints.
 - Keep standard output reserved for the puzzle answer. Send diagnostics to standard error and avoid debug output.
 - Write deterministic table-driven tests for the puzzle examples and meaningful edge cases. Keep tests independent of network access and private puzzle input.
+- Test functions must use Go's exact testing signature, for example `func TestSolve(t *testing.T)`.
 - Format source and test files with `gofmt`. Do not add third-party dependencies, global mutable state, or unnecessary abstractions.
