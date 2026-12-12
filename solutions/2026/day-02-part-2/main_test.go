@@ -36,7 +36,7 @@ func TestSolvePartTwoEdgeCases(t *testing.T) {
 	}{
 		{name: "one red instruction", input: "r", want: "6"},
 		{name: "surrounding whitespace", input: "  rybryb\n", want: "32"},
-		{name: "empty input", input: "", wantErr: true},
+		{name: "empty input", input: "", want: "0"},
 		{name: "invalid instruction", input: "roygx", wantErr: true},
 	}
 

@@ -28,9 +28,6 @@ func instructionIndex(instruction byte) (int, bool) {
 
 func solve(input string) (string, error) {
 	program := strings.TrimSpace(input)
-	if program == "" {
-		return "", fmt.Errorf("empty puzzle input")
-	}
 
 	counts := [6]int{}
 	for i := 0; i < len(program); i++ {
