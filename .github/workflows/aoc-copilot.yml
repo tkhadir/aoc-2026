@@ -1,4 +1,4 @@
-name: Advent of Code with Copilot
+name: "🚀 Advent of Code with Copilot"
 
 on:
   workflow_dispatch:
