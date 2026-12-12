@@ -1,0 +1,106 @@
+name: Advent of Code with Copilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      year:
+        description: Advent of Code year
+        type: number
+        default: 2026
+        required: true
+      day:
+        description: Puzzle day (1-25)
+        type: number
+        default: 1
+        required: true
+      part:
+        description: Puzzle part
+        type: choice
+        options:
+          - "1"
+          - "2"
+        default: "1"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  solve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+          cache: false
+
+      - name: Build workflow helper
+        run: go build -o "$RUNNER_TEMP/aoc-workflow-helper" ./cmd/aoc-workflow
+
+      - name: Download puzzle and input
+        env:
+          AOC_SESSION: ${{ secrets.AOC_SESSION }}
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+          AOC_REPOSITORY: ${{ github.repository }}
+          OUTPUT_DIR: ${{ runner.temp }}/aoc-work
+          INPUT_PATH: ${{ runner.temp }}/aoc-private/input.txt
+        run: '"$RUNNER_TEMP/aoc-workflow-helper" prepare'
+
+      - name: Install Copilot CLI
+        run: |
+          curl -fsSL https://gh.io/copilot-install | PREFIX="$RUNNER_TEMP/copilot" bash
+          echo "$RUNNER_TEMP/copilot/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Go solution
+        id: generate
+        working-directory: ${{ runner.temp }}/aoc-work
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+        run: |
+          if [[ -z "$COPILOT_GITHUB_TOKEN" ]]; then
+            echo "::error::Configure the COPILOT_GITHUB_TOKEN repository secret."
+            exit 1
+          fi
+
+          copilot \
+            -p "Solve Advent of Code year $AOC_YEAR, day $AOC_DAY, part $AOC_PART. Read @puzzle.md and create only main.go. The program must read the puzzle input from stdin and print only the answer for the requested part to stdout. Use only the Go standard library. Do not fetch anything from the network and do not modify any other files." \
+            --model claude-sonnet-4.5 \
+            --no-ask-user \
+            --no-auto-update \
+            --available-tools=read,write \
+            --allow-tool='write(main.go)'
+
+          test -s main.go || {
+            echo "::error::Copilot did not create main.go."
+            exit 1
+          }
+
+      - name: Run generated solution
+        working-directory: ${{ runner.temp }}/aoc-work
+        env:
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+        run: |
+          go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt
+          "$RUNNER_TEMP/aoc-workflow-helper" summarize answer.txt
+
+      - name: Upload generated Go solution
+        if: always() && steps.generate.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aoc-${{ inputs.year }}-day-${{ inputs.day }}-part-${{ inputs.part }}
+          path: ${{ runner.temp }}/aoc-work/main.go
+          if-no-files-found: error
