@@ -1,4 +1,5 @@
 name: "🚀 Advent of Code with Copilot"
+run-name: "🚀 Solving ${{ inputs.year }} / ${{ inputs.day }} / ${{ inputs.part }}"
 
 on:
   workflow_dispatch:
