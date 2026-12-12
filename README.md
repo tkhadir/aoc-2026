@@ -13,7 +13,8 @@ Copilot.
 
 Copilot invoque explicitement les skills du dépôt
 `.github/skills/aoc-puzzle-solving` et `.github/skills/go-best-practices` pour
-appliquer les conventions de résolution AoC et de qualité Go.
+appliquer les conventions de résolution AoC et de qualité Go. Le workflow ne
+fixe pas le modèle: Copilot CLI utilise le modèle disponible pour le compte.
 
 Dans **Settings > Secrets and variables > Actions**, ajouter ces secrets:
 
