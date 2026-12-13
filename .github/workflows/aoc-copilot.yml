@@ -114,7 +114,7 @@ jobs:
             exit 1
           }
 
-      - name: Test generated Go code
+      - name: Test generated Go code and run full input
         id: test-generated
         continue-on-error: true
         working-directory: ${{ runner.temp }}/aoc-work
@@ -130,6 +130,14 @@ jobs:
             cat go-test.log
             exit 1
           fi
+          if timeout --signal=TERM --kill-after=5s 120s go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt 2>/dev/null; then
+            echo "Full-input execution succeeded." >> go-test.log
+          else
+            status=$?
+            echo "Full-input execution failed or exceeded 120 seconds (exit status $status). Review the algorithm for scalability before retrying." >> go-test.log
+            cat go-test.log
+            exit "$status"
+          fi
 
       - name: Repair generated Go code (attempt 1)
         if: steps.test-generated.outcome == 'failure'
@@ -139,13 +147,13 @@ jobs:
         run: |
           set -euo pipefail
           copilot \
-            -p "The generated Go code failed formatting or tests. Read @go-test.log and the complete puzzle statement @puzzle.md, including earlier parts. Fix the underlying cause in main.go and/or main_test.go only. Keep the tests' expected answers from the statement unchanged. Use valid Go tests with the exact signature func TestName(t *testing.T). Follow @.github/skills/go-best-practices/SKILL.md. Do not run shell commands; the workflow will validate your changes. Do not fetch network data or modify any other files." \
+            -p "The generated Go code failed formatting, tests, or full-input execution. Read @go-test.log and the complete puzzle statement @puzzle.md, including earlier parts. Fix the underlying cause in main.go and/or main_test.go only. If full-input execution failed or timed out, treat that as an algorithm scalability problem and redesign or optimize the approach; do not repeat the same search unchanged. Keep the tests' expected answers from the statement unchanged. Use valid Go tests with the exact signature func TestName(t *testing.T). Follow @.github/skills/aoc-puzzle-solving/SKILL.md and @.github/skills/go-best-practices/SKILL.md. Do not run shell commands; the workflow will validate your changes. Do not fetch network data or modify any other files." \
             --no-ask-user \
             --no-auto-update \
             --allow-tool='write(main.go), write(main_test.go)' \
             --deny-tool=shell
 
-      - name: Test generated Go code after repair 1
+      - name: Test generated Go code and run full input after repair 1
         id: test-repair-1
         if: steps.test-generated.outcome == 'failure'
         continue-on-error: true
@@ -162,6 +170,14 @@ jobs:
             cat go-test-repair-1.log
             exit 1
           fi
+          if timeout --signal=TERM --kill-after=5s 120s go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt 2>/dev/null; then
+            echo "Full-input execution succeeded." >> go-test-repair-1.log
+          else
+            status=$?
+            echo "Full-input execution failed or exceeded 120 seconds (exit status $status). Review the algorithm for scalability before retrying." >> go-test-repair-1.log
+            cat go-test-repair-1.log
+            exit "$status"
+          fi
 
       - name: Repair generated Go code (attempt 2)
         if: steps.test-repair-1.outcome == 'failure'
@@ -171,13 +187,13 @@ jobs:
         run: |
           set -euo pipefail
           copilot \
-            -p "The first repair still fails. Read @go-test-repair-1.log carefully, compare each expected example with the complete puzzle statement @puzzle.md, and correct the underlying algorithm or tests in main.go and/or main_test.go only. Do not change expected answers from the statement. Use valid Go tests with the exact signature func TestName(t *testing.T). Follow @.github/skills/go-best-practices/SKILL.md. Do not run shell commands; the workflow will validate your changes. Do not fetch network data or modify any other files." \
+            -p "The first repair still fails formatting, tests, or full-input execution. Read @go-test-repair-1.log carefully, compare each expected example with the complete puzzle statement @puzzle.md, and correct the underlying algorithm or tests in main.go and/or main_test.go only. If full-input execution failed or timed out, redesign or optimize the algorithm rather than repeating the same search. Do not change expected answers from the statement. Use valid Go tests with the exact signature func TestName(t *testing.T). Follow @.github/skills/aoc-puzzle-solving/SKILL.md and @.github/skills/go-best-practices/SKILL.md. Do not run shell commands; the workflow will validate your changes. Do not fetch network data or modify any other files." \
             --no-ask-user \
             --no-auto-update \
             --allow-tool='write(main.go), write(main_test.go)' \
             --deny-tool=shell
 
-      - name: Test generated Go code after repair 2
+      - name: Test generated Go code and run full input after repair 2
         id: test-repair-2
         if: steps.test-repair-1.outcome == 'failure'
         continue-on-error: true
@@ -194,14 +210,22 @@ jobs:
             cat go-test-repair-2.log
             exit 1
           fi
+          if timeout --signal=TERM --kill-after=5s 120s go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt 2>/dev/null; then
+            echo "Full-input execution succeeded." >> go-test-repair-2.log
+          else
+            status=$?
+            echo "Full-input execution failed or exceeded 120 seconds (exit status $status). Review the algorithm for scalability before retrying." >> go-test-repair-2.log
+            cat go-test-repair-2.log
+            exit "$status"
+          fi
 
-      - name: Stop if generated tests still fail
+      - name: Stop if generated solution still fails
         if: steps.test-generated.outcome == 'failure' && steps.test-repair-1.outcome == 'failure' && steps.test-repair-2.outcome == 'failure'
         run: |
-          echo "::error::Generated Go tests still fail after two repair attempts."
+          echo "::error::Generated Go code still fails tests or full-input execution after two repair attempts."
           exit 1
 
-      - name: Run generated solution
+      - name: Summarize verified solution
         working-directory: ${{ runner.temp }}/aoc-work
         env:
           AOC_YEAR: ${{ inputs.year }}
@@ -210,7 +234,6 @@ jobs:
         run: |
           gofmt -w main.go main_test.go
           GO111MODULE=off go test
-          go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt
           "$RUNNER_TEMP/aoc-workflow-helper" summarize answer.txt
 
       - name: Upload generated Go solution
