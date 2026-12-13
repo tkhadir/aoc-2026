@@ -237,6 +237,13 @@ func gaussianSolve(rows [][]*big.Rat, n, requiredIndex int) ([]*big.Rat, error) 
 		return nil, fmt.Errorf("SHOVEL location cannot be determined uniquely")
 	}
 	for r, column := range pivotColumns {
+		if column == requiredIndex {
+			for c := 0; c < n; c++ {
+				if c != requiredIndex && !pivotSet[c] && rows[r][c].Sign() != 0 {
+					return nil, fmt.Errorf("SHOVEL location cannot be determined uniquely")
+				}
+			}
+		}
 		solution[column] = new(big.Rat).Set(rows[r][n])
 	}
 	return solution, nil
