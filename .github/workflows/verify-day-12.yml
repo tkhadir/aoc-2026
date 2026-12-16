@@ -1,0 +1,55 @@
+name: Verify Day 12 solution
+
+on:
+  push:
+    branches:
+      - fix/day-12-verified-input
+    paths:
+      - .github/workflows/verify-day-12.yml
+      - solutions/2026/day-12-part-1/**
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+          cache: false
+
+      - name: Build workflow helper
+        run: go build -o "$RUNNER_TEMP/aoc-workflow-helper" ./cmd/aoc-workflow
+
+      - name: Download puzzle and private input
+        env:
+          AOC_SESSION: ${{ secrets.AOC_SESSION }}
+          AOC_YEAR: "2026"
+          AOC_DAY: "12"
+          AOC_PART: "1"
+          AOC_REPOSITORY: ${{ github.repository }}
+          OUTPUT_DIR: ${{ runner.temp }}/aoc-work
+          INPUT_PATH: ${{ runner.temp }}/aoc-private/input.txt
+        run: '"$RUNNER_TEMP/aoc-workflow-helper" prepare'
+
+      - name: Test solution
+        working-directory: solutions/2026/day-12-part-1
+        run: GO111MODULE=off go test
+
+      - name: Run against private input
+        working-directory: solutions/2026/day-12-part-1
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=5s 120s go run main.go \
+            < "$RUNNER_TEMP/aoc-private/input.txt" \
+            > "$RUNNER_TEMP/aoc-work/answer.txt"
+          "$RUNNER_TEMP/aoc-workflow-helper" summarize "$RUNNER_TEMP/aoc-work/answer.txt"
+          printf 'Verified answer: '
+          cat "$RUNNER_TEMP/aoc-work/answer.txt"
