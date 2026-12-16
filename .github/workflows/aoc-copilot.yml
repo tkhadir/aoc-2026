@@ -22,6 +22,11 @@ on:
           - "2"
         default: "1"
         required: true
+      use_committed_solution:
+        description: Test the solution already committed in solutions/<year>/day-<day>-part-<part>
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
@@ -83,6 +88,19 @@ jobs:
           cp -R "$GITHUB_WORKSPACE/.github/skills/aoc-puzzle-solving" "$RUNNER_TEMP/aoc-work/.github/skills/"
           cp -R "$GITHUB_WORKSPACE/.github/skills/go-best-practices" "$RUNNER_TEMP/aoc-work/.github/skills/"
 
+      - name: Use committed Go solution
+        if: inputs.use_committed_solution
+        env:
+          AOC_YEAR: ${{ inputs.year }}
+          AOC_DAY: ${{ inputs.day }}
+          AOC_PART: ${{ inputs.part }}
+        run: |
+          set -euo pipefail
+          day="$(printf '%02d' "$AOC_DAY")"
+          source_dir="solutions/$AOC_YEAR/day-$day-part-$AOC_PART"
+          cp "$source_dir/main.go" "$RUNNER_TEMP/aoc-work/main.go"
+          cp "$source_dir/main_test.go" "$RUNNER_TEMP/aoc-work/main_test.go"
+
       - name: Install Copilot CLI
         run: |
           curl -fsSL https://gh.io/copilot-install | PREFIX="$RUNNER_TEMP/copilot" bash
@@ -90,6 +108,7 @@ jobs:
 
       - name: Generate Go solution
         id: generate
+        if: inputs.use_committed_solution == false
         working-directory: ${{ runner.temp }}/aoc-work
         env:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
@@ -235,9 +254,11 @@ jobs:
           gofmt -w main.go main_test.go
           GO111MODULE=off go test
           "$RUNNER_TEMP/aoc-workflow-helper" summarize answer.txt
+          printf 'Verified answer: '
+          cat answer.txt
 
       - name: Upload generated Go solution
-        if: always() && steps.generate.outcome == 'success'
+        if: always() && (steps.generate.outcome == 'success' || inputs.use_committed_solution)
         uses: actions/upload-artifact@v4
         with:
           name: aoc-${{ inputs.year }}-day-${{ inputs.day }}-part-${{ inputs.part }}

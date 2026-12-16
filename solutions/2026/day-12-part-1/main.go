@@ -294,6 +294,13 @@ func recursiveDistances(r room, children map[byte]distances) (distances, error) 
 }
 
 func solve(input string) (string, error) {
+	return solveWithExpansions(input, expansionDepth)
+}
+
+func solveWithExpansions(input string, expansions int) (string, error) {
+	if expansions < 0 {
+		return "", errors.New("expansion depth must be non-negative")
+	}
 	rooms, err := parseInput(input)
 	if err != nil {
 		return "", err
@@ -306,7 +313,7 @@ func solve(input string) (string, error) {
 			return "", err
 		}
 	}
-	for depth := 0; depth <= expansionDepth; depth++ {
+	for depth := 0; depth <= expansions; depth++ {
 		next := make(map[byte]distances, len(rooms))
 		for name, r := range rooms {
 			next[name], err = recursiveDistances(r, current)

@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 const exampleInput = `Room "T":
 92tt9
@@ -56,12 +59,93 @@ Room "2":
 `
 
 func TestSolveExample(t *testing.T) {
-	got, err := solve(exampleInput)
-	if err != nil {
-		t.Fatalf("solve(exampleInput) error = %v", err)
+	tests := []struct {
+		name       string
+		expansions int
+		want       string
+	}{
+		{name: "no recursive expansions", expansions: 0, want: "40"},
+		{name: "eight recursive expansions", expansions: expansionDepth, want: "19472200"},
 	}
-	if got != "19472200" {
-		t.Fatalf("solve(exampleInput) = %q, want %q", got, "19472200")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := solveWithExpansions(exampleInput, tt.expansions)
+			if err != nil {
+				t.Fatalf("solveWithExpansions() error = %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("solveWithExpansions() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSolveMatchesExplicitExpansion(t *testing.T) {
+	rooms, err := parseInput(exampleInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, expansions := range []int{0, 1, 2} {
+		got, err := solveWithExpansions(exampleInput, expansions)
+		if err != nil {
+			t.Fatalf("expansions %d: solveWithExpansions() error = %v", expansions, err)
+		}
+		grid := explicitRoomMap(rooms, 'T', expansions+1)
+		want := explicitShortestPath(grid)
+		if got != strconv.Itoa(want) {
+			t.Fatalf("expansions %d: got %s; explicit map gives %d", expansions, got, want)
+		}
+	}
+}
+
+func TestUnreachableIntermediateRoomIsNotFatal(t *testing.T) {
+	rooms, err := parseInput(exampleInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaves := make(map[byte]distances, len(rooms))
+	for name, r := range rooms {
+		leaves[name], err = mundaneDistances(r, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := recursiveDistances(rooms['t'], leaves)
+	if err != nil {
+		t.Fatalf("recursiveDistances() error = %v", err)
+	}
+	if got[west][east] >= 0 {
+		t.Fatalf("room t west-to-east distance = %d, want unreachable", got[west][east])
+	}
+}
+
+func TestRoomSummariesMatchExplicitMaps(t *testing.T) {
+	rooms, err := parseInput(exampleInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summaries := make(map[byte]distances, len(rooms))
+	for name, r := range rooms {
+		summaries[name], err = mundaneDistances(r, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for depth := 1; depth <= 2; depth++ {
+		next := make(map[byte]distances, len(rooms))
+		for name, r := range rooms {
+			next[name], err = recursiveDistances(r, summaries)
+			if err != nil {
+				t.Fatalf("room %q at depth %d: %v", name, depth, err)
+			}
+			want := explicitBoundaryDistances(explicitRoomMap(rooms, name, depth))
+			if next[name] != want {
+				t.Errorf("room %q at depth %d summary = %v, explicit map gives %v", name, depth, next[name], want)
+			}
+		}
+		summaries = next
 	}
 }
 
@@ -81,5 +165,148 @@ XXXXX
 `
 	if _, err := solve(input); err == nil {
 		t.Fatal("solve() error = nil, want undefined room error")
+	}
+}
+
+func explicitRoomMap(rooms map[byte]room, name byte, depth int) [][]byte {
+	if depth == 0 {
+		mundane := rooms[name].mundane
+		grid := make([][]byte, roomSide)
+		for row := range grid {
+			grid[row] = append([]byte(nil), mundane[row*roomSide:(row+1)*roomSide]...)
+		}
+		return grid
+	}
+
+	children := make([][][]byte, roomSide*roomSide)
+	childSize := 0
+	for cell, childName := range rooms[name].recursive {
+		children[cell] = explicitRoomMap(rooms, childName, depth-1)
+		childSize = len(children[cell])
+	}
+	size := roomSide * childSize
+	grid := make([][]byte, size)
+	for row := range grid {
+		grid[row] = make([]byte, size)
+	}
+	for cell, child := range children {
+		blockRow, blockCol := cell/roomSide, cell%roomSide
+		for row := range child {
+			copy(grid[blockRow*childSize+row][blockCol*childSize:], child[row])
+		}
+	}
+	return grid
+}
+
+func explicitShortestPath(grid [][]byte) int {
+	const unreachable = -1
+	size := len(grid)
+	distance := make([]int, size*size)
+	for i := range distance {
+		distance[i] = unreachable
+	}
+	queue := make([]int, 0, size*size)
+	for row := 0; row < size; row++ {
+		if grid[row][0] == '.' {
+			position := row * size
+			distance[position] = 0
+			queue = append(queue, position)
+		}
+	}
+	dx := [4]int{-1, 1, 0, 0}
+	dy := [4]int{0, 0, -1, 1}
+	for head := 0; head < len(queue); head++ {
+		position := queue[head]
+		row, col := position/size, position%size
+		if col == size-1 {
+			return distance[position]
+		}
+		for direction := range dx {
+			nextRow, nextCol := row+dy[direction], col+dx[direction]
+			if nextRow < 0 || nextRow >= size || nextCol < 0 || nextCol >= size {
+				continue
+			}
+			next := nextRow*size + nextCol
+			if grid[nextRow][nextCol] != '.' || distance[next] != unreachable {
+				continue
+			}
+			distance[next] = distance[position] + 1
+			queue = append(queue, next)
+		}
+	}
+	return unreachable
+}
+
+func explicitBoundaryDistances(grid [][]byte) distances {
+	size := len(grid)
+	var result distances
+	for from := range result {
+		for to := range result[from] {
+			result[from][to] = -1
+		}
+		result[from][from] = 0
+		sources := make([]int, 0, size)
+		for position := 0; position < size; position++ {
+			row, col := boundaryPosition(from, position, size)
+			if grid[row][col] == '.' {
+				sources = append(sources, row*size+col)
+			}
+		}
+		if len(sources) == 0 {
+			continue
+		}
+		cellDistance := make([]int, size*size)
+		for i := range cellDistance {
+			cellDistance[i] = -1
+		}
+		queue := append([]int(nil), sources...)
+		for _, source := range sources {
+			cellDistance[source] = 0
+		}
+		dx := [4]int{0, 1, 0, -1}
+		dy := [4]int{-1, 0, 1, 0}
+		for head := 0; head < len(queue); head++ {
+			cell := queue[head]
+			row, col := cell/size, cell%size
+			for direction := range dx {
+				nextRow, nextCol := row+dy[direction], col+dx[direction]
+				if nextRow < 0 || nextRow >= size || nextCol < 0 || nextCol >= size {
+					continue
+				}
+				next := nextRow*size + nextCol
+				if grid[nextRow][nextCol] != '.' || cellDistance[next] >= 0 {
+					continue
+				}
+				cellDistance[next] = cellDistance[cell] + 1
+				queue = append(queue, next)
+			}
+		}
+		for to := range result[from] {
+			best := -1
+			for position := 0; position < size; position++ {
+				row, col := boundaryPosition(to, position, size)
+				if grid[row][col] == '.' {
+					distance := cellDistance[row*size+col]
+					if distance >= 0 && (best < 0 || distance < best) {
+						best = distance
+					}
+				}
+			}
+			result[from][to] = int64(best)
+		}
+	}
+	return result
+}
+
+func boundaryPosition(side, position, size int) (row, col int) {
+	switch side {
+	case north:
+		return 0, position
+	case east:
+		return position, size - 1
+	case south:
+		return size - 1, position
+	default:
+		return position, 0
 	}
 }
