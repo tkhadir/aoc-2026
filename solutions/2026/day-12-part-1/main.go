@@ -373,18 +373,20 @@ func uniformCrossDistance(rooms map[byte]room, expansions int) (string, bool, er
 
 	// This layout has a straight center-row route, and no route can be shorter
 	// than the horizontal displacement across the fully expanded square.
-	if r.recursiveSide == 1 {
-		return "0", true, nil
+	if expansions < 0 {
+		return "", true, errors.New("expansion depth must be non-negative")
 	}
-	if int64(expansions) > math.MaxInt64-2 {
-		return "", true, errors.New("expansion depth exceeds int64")
-	}
-	width := int64(1)
-	for level := int64(0); level < int64(expansions)+2; level++ {
-		if width > math.MaxInt64/int64(r.recursiveSide) {
-			return "", true, errors.New("expanded width exceeds int64")
+	width := int64(r.mundaneSide)
+	if r.recursiveSide > 1 {
+		for level := 0; level <= expansions; level++ {
+			if width > math.MaxInt64/int64(r.recursiveSide) {
+				return "", true, errors.New("expanded width exceeds int64")
+			}
+			width *= int64(r.recursiveSide)
 		}
-		width *= int64(r.recursiveSide)
+	}
+	if width > math.MaxInt64 {
+		return "", true, errors.New("expansion depth exceeds int64")
 	}
 	return strconv.FormatInt(width-1, 10), true, nil
 }

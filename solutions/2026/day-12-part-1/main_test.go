@@ -117,6 +117,52 @@ func TestSolveLargeRoomWithoutExpansion(t *testing.T) {
 	}
 }
 
+func TestUniformCrossDistanceUnequalSides(t *testing.T) {
+	tests := []struct {
+		name          string
+		recursiveSide int
+		mundaneSide   int
+		expansions    int
+		want          string
+	}{
+		{name: "unequal recursive and mundane sides", recursiveSide: 3, mundaneSide: 5, expansions: 0, want: "14"},
+		{name: "recursive side one", recursiveSide: 1, mundaneSide: 5, expansions: 8, want: "4"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var input strings.Builder
+			input.WriteString(`Room "T":` + "\n")
+			recursiveRow := strings.Repeat("T", tt.recursiveSide)
+			for row := 0; row < tt.recursiveSide; row++ {
+				input.WriteString(recursiveRow + "\n")
+			}
+			input.WriteByte('\n')
+			for row := 0; row < tt.mundaneSide; row++ {
+				line := []byte(strings.Repeat("#", tt.mundaneSide))
+				center := tt.mundaneSide / 2
+				if row == center {
+					for col := range line {
+						line[col] = '.'
+					}
+				} else {
+					line[center] = '.'
+				}
+				input.Write(line)
+				input.WriteByte('\n')
+			}
+
+			got, err := solveWithExpansions(input.String(), tt.expansions)
+			if err != nil {
+				t.Fatalf("solveWithExpansions() error = %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("solveWithExpansions() = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSolveMatchesExplicitExpansion(t *testing.T) {
 	rooms, err := parseInput(exampleInput)
 	if err != nil {
