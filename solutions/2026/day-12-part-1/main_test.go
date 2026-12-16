@@ -2,6 +2,7 @@ package main
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -75,6 +76,88 @@ func TestSolveExample(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Fatalf("solveWithExpansions() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSolveLargeRoomWithoutExpansion(t *testing.T) {
+	const side = 19
+	var input strings.Builder
+	input.WriteString(`Room "T":` + "\n")
+	recursiveRow := strings.Repeat("T", side)
+	for row := 0; row < side; row++ {
+		input.WriteString(recursiveRow + "\n")
+	}
+	input.WriteByte('\n')
+	for row := 0; row < side; row++ {
+		line := []byte(strings.Repeat("#", side))
+		if row == side/2 {
+			for col := range line {
+				line[col] = '.'
+			}
+		} else {
+			line[side/2] = '.'
+		}
+		input.Write(line)
+		input.WriteByte('\n')
+	}
+
+	got, err := solveWithExpansions(input.String(), expansionDepth)
+	if err != nil {
+		t.Fatalf("solveWithExpansions() error = %v", err)
+	}
+	width := int64(1)
+	for level := 0; level < expansionDepth+2; level++ {
+		width *= side
+	}
+	want := strconv.FormatInt(width-1, 10)
+	if got != want {
+		t.Fatalf("solveWithExpansions() = %s, want %s", got, want)
+	}
+}
+
+func TestUniformCrossDistanceUnequalSides(t *testing.T) {
+	tests := []struct {
+		name          string
+		recursiveSide int
+		mundaneSide   int
+		expansions    int
+		want          string
+	}{
+		{name: "unequal recursive and mundane sides", recursiveSide: 3, mundaneSide: 5, expansions: 0, want: "14"},
+		{name: "recursive side one", recursiveSide: 1, mundaneSide: 5, expansions: 8, want: "4"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var input strings.Builder
+			input.WriteString(`Room "T":` + "\n")
+			recursiveRow := strings.Repeat("T", tt.recursiveSide)
+			for row := 0; row < tt.recursiveSide; row++ {
+				input.WriteString(recursiveRow + "\n")
+			}
+			input.WriteByte('\n')
+			for row := 0; row < tt.mundaneSide; row++ {
+				line := []byte(strings.Repeat("#", tt.mundaneSide))
+				center := tt.mundaneSide / 2
+				if row == center {
+					for col := range line {
+						line[col] = '.'
+					}
+				} else {
+					line[center] = '.'
+				}
+				input.Write(line)
+				input.WriteByte('\n')
+			}
+
+			got, err := solveWithExpansions(input.String(), tt.expansions)
+			if err != nil {
+				t.Fatalf("solveWithExpansions() error = %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("solveWithExpansions() = %s, want %s", got, tt.want)
 			}
 		})
 	}
@@ -170,27 +253,29 @@ XXXXX
 
 func explicitRoomMap(rooms map[byte]room, name byte, depth int) [][]byte {
 	if depth == 0 {
-		mundane := rooms[name].mundane
-		grid := make([][]byte, roomSide)
+		current := rooms[name]
+		grid := make([][]byte, current.mundaneSide)
 		for row := range grid {
-			grid[row] = append([]byte(nil), mundane[row*roomSide:(row+1)*roomSide]...)
+			grid[row] = append([]byte(nil), current.mundane[row*current.mundaneSide:(row+1)*current.mundaneSide]...)
 		}
 		return grid
 	}
 
-	children := make([][][]byte, roomSide*roomSide)
+	current := rooms[name]
+	side := current.recursiveSide
+	children := make([][][]byte, len(current.recursive))
 	childSize := 0
-	for cell, childName := range rooms[name].recursive {
+	for cell, childName := range current.recursive {
 		children[cell] = explicitRoomMap(rooms, childName, depth-1)
 		childSize = len(children[cell])
 	}
-	size := roomSide * childSize
+	size := side * childSize
 	grid := make([][]byte, size)
 	for row := range grid {
 		grid[row] = make([]byte, size)
 	}
 	for cell, child := range children {
-		blockRow, blockCol := cell/roomSide, cell%roomSide
+		blockRow, blockCol := cell/side, cell%side
 		for row := range child {
 			copy(grid[blockRow*childSize+row][blockCol*childSize:], child[row])
 		}

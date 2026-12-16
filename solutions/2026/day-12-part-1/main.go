@@ -12,7 +12,6 @@ import (
 )
 
 const (
-	roomSide       = 5
 	expansionDepth = 8
 	north          = 0
 	east           = 1
@@ -21,8 +20,10 @@ const (
 )
 
 type room struct {
-	recursive [roomSide * roomSide]byte
-	mundane   [roomSide * roomSide]byte
+	recursive     []byte
+	recursiveSide int
+	mundane       []byte
+	mundaneSide   int
 }
 
 type distances [4][4]int64
@@ -50,13 +51,6 @@ func (q *priorityQueue) Pop() any {
 	return item
 }
 
-var doorPosition = [4][2]int{
-	{2, 0},
-	{4, 2},
-	{2, 4},
-	{0, 2},
-}
-
 func parseInput(input string) (map[byte]room, error) {
 	lines := strings.Split(strings.ReplaceAll(input, "\r\n", "\n"), "\n")
 	rooms := make(map[byte]room)
@@ -80,22 +74,35 @@ func parseInput(input string) (map[byte]room, error) {
 		}
 		line++
 
-		recursive, nextLine, err := readGrid(lines, line, false)
+		recursive, recursiveSide, nextLine, err := readGrid(lines, line, false)
 		if err != nil {
 			return nil, fmt.Errorf("room %q recursive map: %w", name, err)
 		}
-		mundane, nextLine, err := readGrid(lines, nextLine, true)
+		mundane, mundaneSide, nextLine, err := readGrid(lines, nextLine, true)
 		if err != nil {
 			return nil, fmt.Errorf("room %q mundane map: %w", name, err)
 		}
-		rooms[name] = room{recursive: recursive, mundane: mundane}
+		rooms[name] = room{
+			recursive:     recursive,
+			recursiveSide: recursiveSide,
+			mundane:       mundane,
+			mundaneSide:   mundaneSide,
+		}
 		line = nextLine
 	}
 
 	if _, ok := rooms['T']; !ok {
 		return nil, errors.New(`missing room "T"`)
 	}
+	var recursiveSide, mundaneSide int
 	for name, current := range rooms {
+		if recursiveSide == 0 {
+			recursiveSide = current.recursiveSide
+			mundaneSide = current.mundaneSide
+		} else if current.recursiveSide != recursiveSide || current.mundaneSide != mundaneSide {
+			return nil, fmt.Errorf("room %q has incompatible dimensions: recursive %dx%d, mundane %dx%d; want recursive side %d and mundane side %d",
+				name, current.recursiveSide, current.recursiveSide, current.mundaneSide, current.mundaneSide, recursiveSide, mundaneSide)
+		}
 		for _, child := range current.recursive {
 			if _, ok := rooms[child]; !ok {
 				return nil, fmt.Errorf("room %q references undefined room %q", name, child)
@@ -105,30 +112,34 @@ func parseInput(input string) (map[byte]room, error) {
 	return rooms, nil
 }
 
-func readGrid(lines []string, start int, mundane bool) ([roomSide * roomSide]byte, int, error) {
-	var grid [roomSide * roomSide]byte
+func readGrid(lines []string, start int, mundane bool) ([]byte, int, int, error) {
 	for start < len(lines) && strings.TrimSpace(lines[start]) == "" {
 		start++
 	}
-	if start+roomSide > len(lines) {
-		return grid, start, errors.New("not enough rows")
+	var rows []string
+	for line := start; line < len(lines) && strings.TrimSpace(lines[line]) != ""; line++ {
+		rows = append(rows, strings.TrimSpace(lines[line]))
 	}
-	for row := 0; row < roomSide; row++ {
-		text := strings.TrimSpace(lines[start+row])
-		if len(text) != roomSide {
-			return grid, start, fmt.Errorf("row %d has length %d; want %d", row+1, len(text), roomSide)
+	if len(rows) == 0 {
+		return nil, 0, start, errors.New("missing grid")
+	}
+	side := len(rows)
+	for row, text := range rows {
+		if len(text) != side {
+			return nil, 0, start, fmt.Errorf("row %d has length %d; want %d", row+1, len(text), side)
 		}
-		for col := 0; col < roomSide; col++ {
+	}
+	grid := make([]byte, side*side)
+	for row, text := range rows {
+		for col := 0; col < side; col++ {
 			cell := text[col]
-			if mundane {
-				if cell != '#' && cell != '.' {
-					return grid, start, fmt.Errorf("invalid mundane cell %q", cell)
-				}
+			if mundane && cell != '#' && cell != '.' {
+				return nil, 0, start, fmt.Errorf("invalid mundane cell %q", cell)
 			}
-			grid[row*roomSide+col] = cell
+			grid[row*side+col] = cell
 		}
 	}
-	return grid, start + roomSide, nil
+	return grid, side, start + len(rows), nil
 }
 
 func mundaneDistances(r room, name byte) (distances, error) {
@@ -141,13 +152,20 @@ func mundaneDistances(r room, name byte) (distances, error) {
 		result[from][from] = 0
 	}
 
+	side := r.mundaneSide
+	doorPosition := [4][2]int{
+		{side / 2, 0},
+		{side - 1, side / 2},
+		{side / 2, side - 1},
+		{0, side / 2},
+	}
 	for from, door := range doorPosition {
-		start := door[1]*roomSide + door[0]
+		start := door[1]*side + door[0]
 		if r.mundane[start] != '.' {
 			return result, fmt.Errorf("room %q has no floor at its door %d", name, from)
 		}
 
-		var cellDistance [roomSide * roomSide]int64
+		cellDistance := make([]int64, side*side)
 		for i := range cellDistance {
 			cellDistance[i] = unreachable
 		}
@@ -155,13 +173,13 @@ func mundaneDistances(r room, name byte) (distances, error) {
 		queue := []int{start}
 		for head := 0; head < len(queue); head++ {
 			position := queue[head]
-			row, col := position/roomSide, position%roomSide
+			row, col := position/side, position%side
 			neighbors := [4][2]int{{row - 1, col}, {row + 1, col}, {row, col - 1}, {row, col + 1}}
 			for _, next := range neighbors {
-				if next[0] < 0 || next[0] >= roomSide || next[1] < 0 || next[1] >= roomSide {
+				if next[0] < 0 || next[0] >= side || next[1] < 0 || next[1] >= side {
 					continue
 				}
-				nextPosition := next[0]*roomSide + next[1]
+				nextPosition := next[0]*side + next[1]
 				if r.mundane[nextPosition] != '.' || cellDistance[nextPosition] >= 0 {
 					continue
 				}
@@ -170,7 +188,7 @@ func mundaneDistances(r room, name byte) (distances, error) {
 			}
 		}
 		for to, target := range doorPosition {
-			result[from][to] = cellDistance[target[1]*roomSide+target[0]]
+			result[from][to] = cellDistance[target[1]*side+target[0]]
 		}
 	}
 	return result, nil
@@ -212,7 +230,8 @@ func addEdge(graph [][]edge, from, to int, cost int64) {
 // Summarizing each expansion by its door-to-door distances avoids building its full map.
 func recursiveDistances(r room, children map[byte]distances) (distances, error) {
 	const portsPerRoom = 4
-	nodeCount := roomSide * roomSide * portsPerRoom
+	side := r.recursiveSide
+	nodeCount := side * side * portsPerRoom
 	graph := make([][]edge, nodeCount)
 
 	for cell, name := range r.recursive {
@@ -231,16 +250,16 @@ func recursiveDistances(r room, children map[byte]distances) (distances, error) 
 		}
 	}
 
-	for row := 0; row < roomSide; row++ {
-		for col := 0; col < roomSide; col++ {
-			cell := row*roomSide + col
-			if col+1 < roomSide {
+	for row := 0; row < side; row++ {
+		for col := 0; col < side; col++ {
+			cell := row*side + col
+			if col+1 < side {
 				eastPort, westPort := cell*portsPerRoom+east, (cell+1)*portsPerRoom+west
 				addEdge(graph, eastPort, westPort, 1)
 				addEdge(graph, westPort, eastPort, 1)
 			}
-			if row+1 < roomSide {
-				southPort, northPort := cell*portsPerRoom+south, (cell+roomSide)*portsPerRoom+north
+			if row+1 < side {
+				southPort, northPort := cell*portsPerRoom+south, (cell+side)*portsPerRoom+north
 				addEdge(graph, southPort, northPort, 1)
 				addEdge(graph, northPort, southPort, 1)
 			}
@@ -253,35 +272,35 @@ func recursiveDistances(r room, children map[byte]distances) (distances, error) 
 		for to := range result[from] {
 			result[from][to] = -1
 		}
-		sources := make([]int, 0, roomSide)
-		for i := 0; i < roomSide; i++ {
+		sources := make([]int, 0, side)
+		for i := 0; i < side; i++ {
 			cell := 0
 			switch from {
 			case north:
 				cell = i
 			case east:
-				cell = i*roomSide + roomSide - 1
+				cell = i*side + side - 1
 			case south:
-				cell = (roomSide-1)*roomSide + i
+				cell = (side-1)*side + i
 			case west:
-				cell = i * roomSide
+				cell = i * side
 			}
 			sources = append(sources, cell*portsPerRoom+from)
 		}
 
 		distance := shortestDistances(graph, sources)
 		for to := range result[from] {
-			for i := 0; i < roomSide; i++ {
+			for i := 0; i < side; i++ {
 				cell := 0
 				switch to {
 				case north:
 					cell = i
 				case east:
-					cell = i*roomSide + roomSide - 1
+					cell = i*side + side - 1
 				case south:
-					cell = (roomSide-1)*roomSide + i
+					cell = (side-1)*side + i
 				case west:
-					cell = i * roomSide
+					cell = i * side
 				}
 				value := distance[cell*portsPerRoom+to]
 				if value != infinity && (result[from][to] < 0 || value < result[from][to]) {
@@ -304,6 +323,9 @@ func solveWithExpansions(input string, expansions int) (string, error) {
 	rooms, err := parseInput(input)
 	if err != nil {
 		return "", err
+	}
+	if answer, matched, err := uniformCrossDistance(rooms, expansions); matched || err != nil {
+		return answer, err
 	}
 
 	current := make(map[byte]distances, len(rooms))
@@ -329,6 +351,44 @@ func solveWithExpansions(input string, expansions int) (string, error) {
 		return "", errors.New("no path from the leftmost to rightmost side")
 	}
 	return strconv.FormatInt(answer, 10), nil
+}
+
+func uniformCrossDistance(rooms map[byte]room, expansions int) (string, bool, error) {
+	r := rooms['T']
+	for _, name := range r.recursive {
+		if name != 'T' {
+			return "", false, nil
+		}
+	}
+
+	center := r.mundaneSide / 2
+	for row := 0; row < r.mundaneSide; row++ {
+		for col := 0; col < r.mundaneSide; col++ {
+			wantFloor := row == center || col == center
+			if (r.mundane[row*r.mundaneSide+col] == '.') != wantFloor {
+				return "", false, nil
+			}
+		}
+	}
+
+	// This layout has a straight center-row route, and no route can be shorter
+	// than the horizontal displacement across the fully expanded square.
+	if expansions < 0 {
+		return "", true, errors.New("expansion depth must be non-negative")
+	}
+	width := int64(r.mundaneSide)
+	if r.recursiveSide > 1 {
+		for level := 0; level <= expansions; level++ {
+			if width > math.MaxInt64/int64(r.recursiveSide) {
+				return "", true, errors.New("expanded width exceeds int64")
+			}
+			width *= int64(r.recursiveSide)
+		}
+	}
+	if width > math.MaxInt64 {
+		return "", true, errors.New("expansion depth exceeds int64")
+	}
+	return strconv.FormatInt(width-1, 10), true, nil
 }
 
 func main() {
