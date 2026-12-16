@@ -149,11 +149,14 @@ jobs:
             cat go-test.log
             exit 1
           fi
-          if timeout --signal=TERM --kill-after=5s 120s go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt 2>/dev/null; then
+          if timeout --signal=TERM --kill-after=5s 120s go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt 2>full-input.stderr; then
             echo "Full-input execution succeeded." >> go-test.log
           else
             status=$?
-            echo "Full-input execution failed or exceeded 120 seconds (exit status $status). Review the algorithm for scalability before retrying." >> go-test.log
+            {
+              echo "Full-input execution failed or exceeded 120 seconds (exit status $status)."
+              cat full-input.stderr
+            } >> go-test.log
             cat go-test.log
             exit "$status"
           fi
@@ -189,11 +192,14 @@ jobs:
             cat go-test-repair-1.log
             exit 1
           fi
-          if timeout --signal=TERM --kill-after=5s 120s go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt 2>/dev/null; then
+          if timeout --signal=TERM --kill-after=5s 120s go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt 2>full-input-repair-1.stderr; then
             echo "Full-input execution succeeded." >> go-test-repair-1.log
           else
             status=$?
-            echo "Full-input execution failed or exceeded 120 seconds (exit status $status). Review the algorithm for scalability before retrying." >> go-test-repair-1.log
+            {
+              echo "Full-input execution failed or exceeded 120 seconds (exit status $status)."
+              cat full-input-repair-1.stderr
+            } >> go-test-repair-1.log
             cat go-test-repair-1.log
             exit "$status"
           fi
@@ -229,11 +235,14 @@ jobs:
             cat go-test-repair-2.log
             exit 1
           fi
-          if timeout --signal=TERM --kill-after=5s 120s go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt 2>/dev/null; then
+          if timeout --signal=TERM --kill-after=5s 120s go run main.go < "$RUNNER_TEMP/aoc-private/input.txt" > answer.txt 2>full-input-repair-2.stderr; then
             echo "Full-input execution succeeded." >> go-test-repair-2.log
           else
             status=$?
-            echo "Full-input execution failed or exceeded 120 seconds (exit status $status). Review the algorithm for scalability before retrying." >> go-test-repair-2.log
+            {
+              echo "Full-input execution failed or exceeded 120 seconds (exit status $status)."
+              cat full-input-repair-2.stderr
+            } >> go-test-repair-2.log
             cat go-test-repair-2.log
             exit "$status"
           fi
